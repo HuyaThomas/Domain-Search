@@ -110,9 +110,16 @@ input#query{width:100%;box-sizing:border-box;border:1px solid var(--border-color
 .cards .icp-number .value{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cards .full{grid-column:1/-1}
 .cards .span2{grid-column:span 2}
-.aiqicha-status,.icp-lookup-status{grid-column:1/-1;color:var(--error-color);font-size:12px;line-height:1.5;text-align:center;padding:2px 4px}
-.aiqicha-login-link,.icp-query-link{margin-left:4px;color:var(--accent-color);font-weight:700;text-decoration:underline;text-underline-offset:2px}
-.aiqicha-login-link:hover,.icp-query-link:hover{color:var(--text-primary)}
+.company-status,.icp-lookup-status{grid-column:1/-1;color:var(--error-color);font-size:12px;line-height:1.5;text-align:center;padding:2px 4px}
+.company-status.muted{color:var(--text-secondary)}
+.icp-query-link{margin-left:4px;color:var(--accent-color);font-weight:700;text-decoration:underline;text-underline-offset:2px}
+.icp-query-link:hover{color:var(--text-primary)}
+.contact-lookup{display:none}
+.debug-toggle.expanded ~ .contact-lookup:not([hidden]){display:flex;align-items:center;gap:8px;margin-top:8px}
+.contact-lookup input{flex:1;min-width:0;background:var(--card-bg);color:var(--text-primary);padding:6px;border:1px solid var(--border-color);border-radius:6px}
+.contact-lookup button{color:var(--accent-color);font-size:12px;padding:5px 10px}
+.contact-lookup button:disabled{opacity:.65;cursor:wait}
+#card-email,#card-phone{overflow-wrap:anywhere}
 .card{border:1px solid var(--border-color);background:var(--card-bg);border-radius:10px;padding:10px}
 .card .label{color:var(--text-secondary);font-size:12px}
 .card .value{color:var(--text-primary);font-size:16px;margin-top:6px;min-height:20px}

@@ -10,7 +10,12 @@ document.addEventListener('DOMContentLoaded', function() {
     var capitalEl = document.getElementById('card-capital');
     var phoneEl = document.getElementById('card-phone');
     var emailEl = document.getElementById('card-email');
-    var aiqichaStatusEl = document.getElementById('aiqicha-status');
+    const companyFields = { legal: legalEl, capital: capitalEl, phone: phoneEl, email: emailEl };
+    var companyStatusEl = document.getElementById('company-status');
+    var contactForm = document.getElementById('contact-lookup');
+    var contactUrl = document.getElementById('contact-url');
+    var contactSubmit = document.getElementById('contact-submit');
+    var currentCompany = null;
     var icpLookupStatusEl = document.getElementById('icp-lookup-status');
     var icpCompanyEl = document.getElementById('card-icp-company');
     var icpNumberEl = document.getElementById('card-icp-number');
@@ -74,7 +79,7 @@ document.addEventListener('DOMContentLoaded', function() {
     
     function formatCapital(raw) {
         var text = normalizeFetchedValue(raw);
-        var match = text.match(/^(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*(万|亿)?\s*元(?:人民币)?$/);
+        var match = text.match(/^(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*(万|亿)?\s*(?:元(?:人民币)?|人民币|\(元\))$/);
         if (!match) return text;
 
         var integer = match[1].replace(/,/g, '');
@@ -87,22 +92,29 @@ document.addEventListener('DOMContentLoaded', function() {
         return whole + (decimal ? '.' + decimal : '') + ' 万元';
     }
 
-    function setAiqichaStatus(message, loginUrl) {
-        if (!aiqichaStatusEl) return;
-        aiqichaStatusEl.replaceChildren();
-        aiqichaStatusEl.hidden = !message;
-        if (!message) return;
+    function setCompanyStatus(message, muted = false) {
+        companyStatusEl.hidden = !message;
+        companyStatusEl.textContent = message;
+        companyStatusEl.classList.toggle('muted', muted);
+    }
 
-        aiqichaStatusEl.appendChild(document.createTextNode(message + ' '));
-        if (loginUrl) {
-            var loginLink = document.createElement('a');
-            loginLink.className = 'aiqicha-login-link';
-            loginLink.href = loginUrl;
-            loginLink.target = '_blank';
-            loginLink.rel = 'noopener noreferrer';
-            loginLink.textContent = '\u7231\u4f01\u67e5\u767b\u5f55';
-            aiqichaStatusEl.appendChild(loginLink);
-        }
+    function showAiqichaLogin(name) {
+        setCompanyStatus('部分信息未获取，可', true);
+        const link = document.createElement('a');
+        link.className = 'icp-query-link';
+        link.href = 'https://aiqicha.baidu.com/s?q=' + encodeURIComponent(name);
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = '登录爱企查';
+        companyStatusEl.append(link, ' 后重新查询');
+    }
+
+    function resetContactLookup() {
+        currentCompany = null;
+        contactForm.hidden = true;
+        contactUrl.value = '';
+        contactSubmit.disabled = false;
+        phoneEl.title = emailEl.title = '';
     }
 
     function setIcpLookupStatus(message, queryUrl) {
@@ -123,7 +135,7 @@ document.addEventListener('DOMContentLoaded', function() {
         icpLookupStatusEl.appendChild(queryLink);
     }
 
-    function renderAiqichaResult(result) {
+    function renderCompanyResult(result) {
         result = result || {};
         if (result.company) setText(companyEl, decodeUnicode(result.company));
         setText(legalEl, result.legal ? decodeUnicode(result.legal) : '');
@@ -131,26 +143,69 @@ document.addEventListener('DOMContentLoaded', function() {
         setText(phoneEl, result.phone || '');
         setText(emailEl, result.email || '');
 
-        if (result.error === 'aiqicha_restricted' || result.warning === 'aiqicha_restricted') {
-            var loginUrl = /^https:\/\/aiqicha\.baidu\.com\//i.test(result.url || '')
-                ? result.url
-                : 'https://aiqicha.baidu.com/';
-            setAiqichaStatus(
-                result.message || '\u7231\u4f01\u67e5\u9650\u5236\u4e86\u672c\u6b21\u67e5\u8be2\uff0c\u8bf7\u5148\u767b\u5f55',
-                loginUrl
-            );
-        } else if (result.error === 'not_found') {
-            setAiqichaStatus('\u672a\u67e5\u8be2\u5230\u4f01\u4e1a\u4fe1\u606f');
-        } else if (result.error === 'ambiguous_company') {
-            setAiqichaStatus('查到多家同名企业，请在爱企查核对');
-        } else if (result.error === 'detail_unavailable') {
-            setAiqichaStatus('已匹配企业，暂未获取到可核验的详细信息');
-        } else if (result.error) {
-            setAiqichaStatus('\u7231\u4f01\u67e5\u4fe1\u606f\u83b7\u53d6\u5931\u8d25');
+        const messages = {
+            invalid_query: '请输入有效域名或企业全称',
+            not_found: '未查到全称一致的企业',
+            ambiguous_company: '查到多家同名企业，无法确认主体',
+            identity_conflict: '企业身份信息不一致，未合并数据',
+            no_public_data: '暂时无法获取公开企业信息'
+        };
+        if (result.error) {
+            setCompanyStatus(messages[result.error] || '企业信息查询失败，请稍后重试');
+            return;
+        }
+        if (!result.company) return;
+        currentCompany = result;
+        const sources = result.debug.sources;
+        if (sources.phone === 'maigoo') phoneEl.title = '买购网公开联系电话';
+        if (sources.email === 'maigoo') emailEl.title = '买购网公开邮箱';
+        const missingContact = !result.phone || !result.email;
+        contactForm.hidden = !result.creditCode || !missingContact || !result.debug.maigoo;
+        const error = result.debug.maigoo?.error;
+        if (missingContact && error && error !== 'no_public_contacts') {
+            const reasons = {
+                search_redirect: '搜索发生跳转，暂未补齐公开联系方式',
+                search_restricted: '搜索受限，暂未补齐公开联系方式',
+                multiple_profiles: '匹配到多个买购页面，未合并联系方式',
+                identity_conflict: '企业身份信息不一致，未合并联系方式',
+                invalid_profile: '请输入买购网企业页或品牌页链接'
+            };
+            setCompanyStatus(reasons[error] || '暂未获取到可核验的公开联系方式', true);
         } else {
-            setAiqichaStatus('');
+            setCompanyStatus('');
         }
     }
+
+    async function completeContacts(company, profileUrl) {
+        contactSubmit.disabled = true;
+        if (!company.phone) setLoading(phoneEl);
+        if (!company.email) setLoading(emailEl);
+        setCompanyStatus('');
+        const contacts = await chrome.runtime.sendMessage({
+            type: 'queryContacts', query: company.company, creditCode: company.creditCode, profileUrl
+        }).catch(() => null);
+        if (company !== currentCompany) return;
+        contactSubmit.disabled = false;
+        const error = contacts ? contacts.error : 'request_failed';
+        company.debug.maigoo = { ...contacts?.debug, error };
+        if (!error) {
+            for (const key of ['phone', 'email']) {
+                if (company[key] || !contacts[key]) continue;
+                company[key] = contacts[key];
+                company.debug.sources[key] = 'maigoo';
+            }
+        }
+        renderCompanyResult(company);
+        showDebugPatch({ company: company.debug });
+    }
+
+    contactForm.addEventListener('submit', function(event) {
+        event.preventDefault();
+        const url = contactUrl.value.trim();
+        if (url && currentCompany?.creditCode && !contactSubmit.disabled) {
+            completeContacts(currentCompany, url);
+        }
+    });
 
     function getActiveHost(cb) {
         chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
@@ -167,12 +222,14 @@ document.addEventListener('DOMContentLoaded', function() {
         return await chrome.runtime.sendMessage({ type: 'resolveTarget', target: host });
     }
 
-    async function queryICP(q) {
-        return await chrome.runtime.sendMessage({ type: 'queryICP', query: q });
+    async function queryCompany(q) {
+        return await chrome.runtime.sendMessage({ type: 'queryCompany', query: q });
     }
 
-    async function queryDomainIcp(q) {
-        return await chrome.runtime.sendMessage({ type: 'queryTianyanchaIcp', query: q });
+    async function queryDomainIcp(q, preview) {
+        return chrome.runtime.sendMessage({ type: 'queryTianyanchaIcp', query: q, preview }).catch(function(error) {
+            return { error: 'request_failed', debug: { error: String(error) } };
+        });
     }
 
     async function queryVirusTotal(domain, apiKey) {
@@ -200,20 +257,62 @@ document.addEventListener('DOMContentLoaded', function() {
     var activeView = 'domain-info';
     var virusTotalRequestId = 0;
 
-    function loadCompanyDetails(company, requestId, isManualCompanySearch = false) {
-        function render(result) {
-            if (isManualCompanySearch && !result.company) setText(companyEl, '');
-            renderAiqichaResult(result);
+    async function loadCompanyDetails(name, requestId, isManualCompanySearch = false, pending = null) {
+        const lookup = pending || queryCompany(name);
+        let finished = false;
+        // Fast cache hits need no extra message. Only preview after confirming the filing owner.
+        const timer = setTimeout(async () => {
+            if (requestId !== refreshId) return;
+            const preview = await chrome.runtime.sendMessage({ type: 'queryCompanyPreview', query: name }).catch(() => null);
+            if (!preview || finished || requestId !== refreshId) return;
+            setText(companyEl, name);
+            setText(legalEl, decodeUnicode(preview.legal));
+            setText(capitalEl, formatCapital(preview.capital));
+        }, 100);
+        const result = await lookup.catch(() => null) || { error: 'request_failed' };
+        finished = true;
+        clearTimeout(timer);
+        if (requestId !== refreshId) return;
+        if (isManualCompanySearch && !result.company) setText(companyEl, '');
+        renderCompanyResult(result);
+        if (result.debug) showDebugPatch({ company: result.debug });
+        if (result.error && !['no_public_data', 'not_found'].includes(result.error)) return;
+
+        if (result.creditCode && (!result.phone || !result.email)) {
+            await completeContacts(result);
+            if (requestId !== refreshId) return;
         }
-        queryICP(company).then(function(result) {
-            if (requestId !== refreshId) return;
-            render(result || { error: 'empty_response' });
-            if (result && result.debug) showDebugPatch({ aiqicha: result.debug });
-        }).catch(function(error) {
-            if (requestId !== refreshId) return;
-            render({ error: 'request_failed' });
-            showDebugPatch({ aiqichaError: String(error) });
-        });
+
+        // The session is the last source, never a replacement for verified public fields.
+        const missing = Object.keys(companyFields).filter(key => !result[key]);
+        if (!missing.length || result.debug.aiqicha?.restriction === 'http_429') return;
+        if (!result.creditCode && Object.values(result.debug.sources).includes('aicha')) return;
+        for (const key of missing) setLoading(companyFields[key]);
+        setCompanyStatus('');
+        contactSubmit.disabled = true;
+        const extra = await chrome.runtime.sendMessage({
+            type: 'queryAiqichaSession', query: name, creditCode: result.creditCode
+        }).catch(() => null);
+        if (requestId !== refreshId) return;
+        contactSubmit.disabled = false;
+        result.debug.aiqichaSession = { ...extra?.debug, error: extra ? extra.error : 'request_failed' };
+        if (extra?.company && !extra.error) {
+            result.company = name;
+            result.creditCode ||= extra.creditCode;
+            delete result.error;
+            for (const key of missing) {
+                if (!extra[key]) continue;
+                result[key] = extra[key];
+                result.debug.sources[key] = 'aiqicha_session';
+            }
+        }
+        renderCompanyResult(result);
+        if (extra?.suggestLogin && missing.some(key => !result[key])) {
+            showAiqichaLogin(name);
+        } else if (extra?.error === 'identity_conflict' || extra?.error === 'ambiguous_company') {
+            setCompanyStatus('无法确认爱企查返回的企业身份，已保留原查询结果', true);
+        }
+        showDebugPatch({ company: result.debug });
     }
 
     function refresh(allowCompanySearch) {
@@ -231,7 +330,8 @@ document.addEventListener('DOMContentLoaded', function() {
         setLoading(phoneEl);
         setLoading(emailEl);
         setLoading(icpCompanyEl);
-        setAiqichaStatus('');
+        resetContactLookup();
+        setCompanyStatus('');
         setIcpLookupStatus('');
         setLoading(icpNumberEl);
         setLoading(icpStatusEl);
@@ -257,8 +357,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 loadCompanyDetails(q, requestId, true);
             } else {
                 setText(companyEl, '');
-                renderAiqichaResult(null);
-                if (allowCompanySearch) setAiqichaStatus('请输入有效域名或企业全称');
+                renderCompanyResult(null);
+                if (allowCompanySearch) setCompanyStatus('请输入有效域名或企业全称');
             }
             return;
         }
@@ -272,10 +372,20 @@ document.addEventListener('DOMContentLoaded', function() {
             setText(ipKvEl, '未获取到');
         });
 
-        queryDomainIcp(currentDomain).catch(function(error) {
-            return { error: 'request_failed', debug: { error: String(error) } };
-        }).then(function(r) {
+        queryDomainIcp(target.hostname, true).then(async function(r) {
             if (requestId !== refreshId) return;
+            let pending = null;
+            if (r?.pendingDetail) {
+                // Only a matching corporate profile qualifies for this early public lookup.
+                const owner = r.company;
+                setText(icpCompanyEl, owner);
+                setText(companyEl, owner);
+                setText(icpNumberEl, r.icpNumber);
+                pending = queryCompany(owner).catch(() => null);
+                r = await queryDomainIcp(target.hostname, false);
+                if (requestId !== refreshId) return;
+                if (r?.company !== owner) pending = null;
+            }
             r = r || {};
             var company = normalizeFetchedValue(r.company);
             var icpNumber = normalizeFetchedValue(r.icpNumber);
@@ -288,10 +398,10 @@ document.addEventListener('DOMContentLoaded', function() {
             if (r.debug) showDebugPatch({ tianyancha: r.debug });
 
             if (r.error || !company) {
-                renderAiqichaResult(null);
+                renderCompanyResult(null);
                 if (r.error === 'invalid_domain') return;
 
-                var message = '天眼查获取备案信息失败，请手动访问';
+                var message = '备案查询暂不可用，可直接搜索企业全称或手动核对';
                 if (r.error === 'not_found') message = '天眼查未查到备案记录，可手动核对';
                 if (icpNumber && !company) message = '未获取到备案主办单位，请手动核对';
                 setIcpLookupStatus(message, r.url);
@@ -303,11 +413,11 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             if (!r.canLookupCompany) {
-                renderAiqichaResult(null);
+                renderCompanyResult(null);
                 return;
             }
 
-            loadCompanyDetails(company, requestId);
+            loadCompanyDetails(company, requestId, false, pending);
         });
     }
 
